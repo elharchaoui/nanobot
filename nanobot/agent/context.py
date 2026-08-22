@@ -82,11 +82,12 @@ class ContextBuilder:
     def __init__(
         self, workspace: Path, timezone: str | None = None, disabled_skills: list[str] | None = None,
         *, reply_format_for: Callable[[str], str] | None = None,
+        mem0_config=None,  # fork: mem0
     ):
         self.workspace = workspace
         self.timezone = timezone
         self._reply_format_for = reply_format_for
-        self.memory = MemoryStore(workspace)
+        self.memory = MemoryStore(workspace, mem0_config=mem0_config)
         self.skills = SkillsLoader(workspace, disabled_skills=set(disabled_skills) if disabled_skills else None)
 
     def prompt_scope(self, workspace: Path) -> AbstractContextManager[None]:
