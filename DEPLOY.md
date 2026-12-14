@@ -81,11 +81,10 @@ uv tool install --reinstall /root/projects/nanobot
 sudo systemctl restart nanobot
 ```
 
-> **Note:** `--reinstall` rebuilds from scratch and drops optional extras. If you have any enabled (e.g. `mem0`), include them explicitly:
-> ```bash
-> uv tool install --reinstall '/root/projects/nanobot[mem0]'
-> sudo systemctl restart nanobot
-> ```
+Both instances (`nanobot` and `nanobot-brainum`) use this same install:
+`sudo systemctl restart nanobot nanobot-brainum`.
+
+`mem0ai` and `chromadb` are core dependencies of this fork, so `--reinstall` keeps them.
 
 ### After editing config only (`~/.nanobot/config.json`)
 
@@ -101,12 +100,9 @@ sudo systemctl restart nanobot
 
 ### Mem0 memory backend
 
-Mem0 adds semantic memory — facts are automatically extracted from conversations and retrieved by relevance on each new message.
+Mem0 adds semantic memory: facts are extracted from archived conversations, and the most relevant ones are attached to each new user message (plus a `memory_search` tool).
 
-**Install:**
-```bash
-pip install 'nanobot-ai[mem0]'
-```
+**Install:** nothing extra; `mem0ai` and `chromadb` are core dependencies of this fork.
 
 **Enable in `~/.nanobot/config.json`:**
 ```json

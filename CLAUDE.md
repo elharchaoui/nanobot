@@ -88,9 +88,8 @@ See [`CONTRIBUTING.md`](./CONTRIBUTING.md) for the full two-branch model (`main`
 # Fork Notes — Custom Modifications (Preserve After Upstream Merges)
 
 This is a fork of upstream nanobot (`elharchaoui/nanobot`, tracking `HKUDS/nanobot`).
-Currently synced to upstream `v0.5.1` (`2e1abce9f`, 2026-12-14). Two local features must survive every
-upstream merge; the sections below describe what they are and how to re-apply
-them if a merge drops them.
+Currently synced to upstream `v0.5.1` (`2e1abce9f`, 2026-12-14). One local feature (mem0)
+must survive every upstream merge; it is built to be almost conflict-free.
 
 ### Merge strategy
 
@@ -98,91 +97,50 @@ them if a merge drops them.
 scratch, so pushes to origin are always fast-forward (no `--force`). To merge upstream:
 
 1. `git fetch upstream`
-2. `git checkout main && git merge upstream/main` — conflicts are limited to the fork's
-   files (`memory.py`, `schema.py`, `context.py`, `prompt_assembly.py`, rarely `web_exa.py`)
-3. Run the smoke tests in the "Verification" section below
+2. `git checkout main && git merge upstream/main` — conflicts can only touch the few
+   `# fork: mem0` hook lines listed below
+3. Run `HOME=$(mktemp -d) .venv/bin/python -m pytest tests/fork -q` (guards every hook)
 4. `git push origin main` (plain push)
 
-The local topic branches `feat/exa-search` / `feat/mem0` are optional references only.
-
 Use the `/upstream-merge` skill (`.claude/skills/upstream-merge/SKILL.md`) to
-drive this process — it has the full step-by-step recipe and a conflict
-checklist per file.
+drive this process.
 
 ---
 
-### 1. Exa Search Provider (`nanobot/agent/tools/web_exa.py`)
+### 1. Exa Search — now upstream-native, no fork code
 
-**Implemented as a zero-conflict plugin** — lives entirely in `web_exa.py`, a file
-upstream never touches. No changes to `web.py` or `schema.py` are needed.
-
-Since v0.4.x upstream ships **native Exa** in `web.py` (reads `tools.web.search.apiKey`
-or `EXA_API_KEY`). The plugin is now only a key shim: `XWebSearchTool` subclasses
-`WebSearchTool` and, when `provider == "exa"` and `apiKey` is empty, injects
-`exaApiKey` into a *copy* of the search config (in `__init__` and `_refresh_config`).
-All searching is done by upstream's `_search_exa`. The class name sorts after `WebSearchTool`
-alphabetically so `ToolLoader` registers it last and it wins the `web_search` slot.
-Startup logs one "Tool name collision" warning — expected and harmless.
-
-**API key resolution order:**
-1. `EXA_API_KEY` environment variable
-2. `tools.web.search.exaApiKey` in `~/.nanobot/config.json` (read from raw JSON —
-   `WebSearchConfig` intentionally does not carry this field, to keep this
-   feature a zero-diff plugin against upstream's schema.py)
-3. Falls back to DuckDuckGo if no key found
-
-**After any upstream merge:** `web_exa.py` normally requires no changes. Verify
-`WebSearchTool.__init__`/`_refresh_config` still exist and `self.config` is a pydantic
-`WebSearchConfig` (uses `model_copy`). Alternative: move the key to
-`tools.web.search.apiKey` in config.json and delete the plugin entirely.
+Upstream `web.py` supports `provider: "exa"` natively. The key lives in
+`tools.web.search.apiKey` in each instance's config (moved there from the old
+`exaApiKey` field on 2026-12-14; the `web_exa.py` shim was deleted).
 
 ---
 
-### 2. Mem0 Semantic Memory (`nanobot/agent/memory.py`, `nanobot/config/schema.py`,
-`nanobot/agent/context.py`, `nanobot/prompt_assembly.py`)
+### 2. Mem0 Semantic Memory (write + recall)
 
-Upstream has no mem0 integration (removed in an earlier upstream refactor). Must
-be re-applied after each merge that touches these files.
+**Self-contained files (upstream never touches them — zero conflicts):**
+- `nanobot/agent/mem0_memory.py` — `Mem0Memory`: lazy client, config build, `add()` /
+  `schedule_add()` (fact extraction), `search()` (mem0 2.x `filters={"user_id": "owner"}`),
+  per-workspace registry `for_workspace()`. Disables mem0 PostHog telemetry.
+- `nanobot/agent/tools/mem0_recall.py` — auto-discovered tool plugin:
+  - `runtime_context_provider()` → every user turn, searches mem0 with the message and
+    appends the top facts (score ≥ 0.3, max 5, 4 s timeout) as a runtime-context block
+    on the user message (system prompt untouched → prompt cache unaffected).
+  - `memory_search` tool for explicit lookups. Registered only when mem0 is enabled.
+- `tests/fork/test_mem0_fork.py` — fails if any hook below is lost or deps are missing.
 
-**What to preserve in `memory.py`:**
-- `MemoryStore.__init__` accepts `mem0_config` param and stores `self._mem0_config` / `self._mem0`
-- `_get_mem0()`, `_build_mem0_config()`, `consolidate_via_mem0()` methods on `MemoryStore`
-- `schedule_mem0_consolidation()` on `MemoryStore` — fires `consolidate_via_mem0` as a
-  background task (strong refs in `self._mem0_tasks`)
-- `MemoryArchiver.archive()` calls `self.store.schedule_mem0_consolidation(source_messages)`
-  right after the empty check, only when `persist=True`. It must NOT short-circuit:
-  upstream's archive summary becomes the session's replacement checkpoint, and mem0 is
-  write-only, so returning a `"[mem0]"` placeholder (the pre-v0.4 design) would erase
-  the compacted context.
-- In `consolidate_via_mem0()`, strip trailing assistant messages before `mem0.add()`:
-  ```python
-  while chat_messages and chat_messages[-1]["role"] == "assistant":
-      chat_messages.pop()
-  ```
-- Skip multimodal (non-string `content`) messages when building `chat_messages`
+**Hooks in upstream files (all tagged `# fork: mem0`):**
+- `nanobot/config/schema.py`: `Mem0Config`, `MemoryConfig`, `AgentDefaults.memory`
+- `nanobot/agent/memory.py`: import `Mem0Memory`; `MemoryStore.__init__(..., mem0_config=None)`
+  sets `self.mem0 = Mem0Memory(mem0_config, self.memory_dir)`; `MemoryArchiver.archive()` calls
+  `self.store.mem0.schedule_add(source_messages)` when `persist=True` (never short-circuit
+  archiving — the archive summary is the session checkpoint)
+- `nanobot/agent/context.py`: `ContextBuilder(..., mem0_config=None)` → `MemoryStore`
+- `nanobot/prompt_assembly.py`: `build_context_builder()` passes `defaults.memory.mem0`
+- `pyproject.toml`: `mem0ai` + `chromadb` at the **top** of `dependencies` (so a plain
+  `uv tool install --reinstall` always brings them back)
 
-**What to preserve in `schema.py`:**
-- `Mem0Config` class (llm/embedder provider, model, api_key, base_url, search_limit fields)
-- `MemoryConfig` class with `mem0: Mem0Config` field
-- `memory: MemoryConfig` field on `AgentDefaults`
-
-**Wiring:**
-- `nanobot/agent/context.py`: `ContextBuilder.__init__` takes keyword `mem0_config=None` and
-  passes it through to `MemoryStore(workspace, mem0_config=mem0_config)`
-- `nanobot/prompt_assembly.py`: `build_context_builder(config)` passes
-  `mem0_config=defaults.memory.mem0`. Since v0.5 the host (SDK / gateway / CLI) builds the
-  `ContextBuilder` via this helper and hands it to `AgentLoop`, so `loop.py` needs no fork
-  changes. `AgentLoop`'s `Consolidator` uses `self.context.memory`, which is how the
-  archiver reaches the mem0-enabled store.
-
-Note: `search_limit` on `Mem0Config` and query-based semantic recall
-(`mem0.search()` wired into `get_memory_context()`) are **not implemented** —
-mem0 is currently write-only (fact extraction on consolidation), not read back
-into context. Don't assume that wiring exists without checking.
-
-There is no `mem0` extra in `pyproject.toml` — `mem0ai` is an ad-hoc
-`pip install` the user runs manually; `_get_mem0()` logs a warning with the
-install command if it's missing.
+If mem0 is enabled but its packages are missing, the first message logs an **ERROR**
+(`Mem0 is ENABLED in config but its packages are missing`), not a quiet warning.
 
 ---
 
@@ -196,27 +154,12 @@ codebase.
 
 ### Verification
 
-After rebuilding `main`, run:
-
 ```bash
-.venv/bin/python -c "
-from nanobot.agent.tools.web_exa import XWebSearchTool
-from nanobot.agent.tools.web import WebSearchTool, _format_results
-print('Exa OK:', sorted(['WebSearchTool','XWebSearchTool'])[-1] == 'XWebSearchTool')
-"
-.venv/bin/python -c "
-from nanobot.agent.memory import MemoryStore
-from nanobot.agent.loop import AgentLoop
-import inspect
-print('Mem0 methods OK:', all(h in dir(MemoryStore) for h in ('_get_mem0','_build_mem0_config','consolidate_via_mem0','schedule_mem0_consolidation')))
-from nanobot.agent.context import ContextBuilder
-print('ContextBuilder wiring OK:', 'mem0_config' in inspect.signature(ContextBuilder.__init__).parameters)
-"
+HOME=$(mktemp -d) .venv/bin/python -m pytest tests/fork -q
 ```
 
 ### Active Config
 
 - **Main LLM model**: `deepseek/deepseek-v4-flash-0731` (via OpenRouter) — set in `~/.nanobot/config.json`
-- **Search provider**: `exa` with key stored in `EXA_API_KEY` env var or
-  `tools.web.search.exaApiKey` in config
-- **Memory**: mem0 enabled, using `openai/gpt-4o-mini` + `text-embedding-3-small` via OpenRouter
+- **Search provider**: `exa` (upstream-native), key in `tools.web.search.apiKey`
+- **Memory**: mem0 enabled (write + auto-recall), using `openai/gpt-4o-mini` + `text-embedding-3-small` via OpenRouter
