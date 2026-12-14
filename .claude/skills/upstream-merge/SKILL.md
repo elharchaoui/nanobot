@@ -81,17 +81,28 @@ git commit -m "feat(memory): add Mem0 ChromaDB integration with config schema"
 
 ---
 
-## Step 2 — Rebase each feature branch
+## Step 2 — Merge upstream into main (never rebuild main)
+
+> **Rule: `main` only moves forward.** Do NOT rebuild `main` from `upstream/main` +
+> topic branches and do NOT `git branch -f main`. That rewrites published history and
+> forces a `git push --force` to origin (what happened on 2026-12-14). Merging upstream
+> *into* main keeps every push a plain fast-forward.
 
 ```bash
-git rebase upstream/main feat/exa-search
-# Conflicts expected in: web_exa.py imports (if web.py was renamed/refactored)
-# Resolution: ensure WebSearchTool and _format_results are still importable from web.py
-
-git rebase upstream/main feat/mem0
-# Conflicts expected in: memory.py (constructor), schema.py (Mem0Config removed upstream)
-# Resolution: keep upstream's base + re-add Mem0 additions on top
+git checkout main
+git branch main-pre-sync-$(date +%Y%m%d)        # local safety backup
+git merge upstream/main -m "Merge upstream $(git describe --tags upstream/main)"
+# Conflicts are limited to the fork's files (memory.py, schema.py, context.py,
+# prompt_assembly.py, web_exa.py). Resolve with the checklists below.
+# NOTE: in a merge, "ours" = main (fork), "theirs" = upstream.
+#   Heavy churn: `git checkout --theirs <file>` then re-apply the fork additions by hand,
+#   using `git show main:<file>` (pre-merge fork version) as the reference.
+git push origin main                            # fast-forward, no --force needed
 ```
+
+The topic branches `feat/exa-search` / `feat/mem0` are optional local references now.
+If you keep them current, rebasing them is fine (they're never pushed), but `main`
+must never be rebuilt from them.
 
 ### Mem0 conflict checklist (schema.py)
 
@@ -131,23 +142,23 @@ Re-add after taking upstream's version:
   (only when `persist=True`). Never short-circuit archiving with a `"[mem0]"`
   placeholder — the archive summary is the session's context checkpoint.
 
-Practical approach for heavy upstream churn: `git checkout --ours` the conflicted files
-(during a rebase "ours" = upstream) and re-apply the additions by hand, using
-`git show feat/mem0@{1}:<file>` as the reference.
+Practical approach for heavy upstream churn: take upstream's file (`git checkout --theirs`
+during a merge into main) and re-apply the additions by hand, using `git show main:<file>`
+as the reference.
 
 ### Mem0 conflict checklist (context.py / prompt_assembly.py)
 
 Re-add: `ContextBuilder(..., *, mem0_config=None)` → `MemoryStore(workspace, mem0_config=...)`;
 `prompt_assembly.build_context_builder()` passes `mem0_config=defaults.memory.mem0`.
 Since v0.5 `AgentLoop` receives a ready-made `ContextBuilder`, so on conflict in `loop.py`
-take upstream's version (`git checkout --ours`) — the fork has no loop.py changes.
+take upstream's version (`git checkout --theirs` in a merge) — the fork has no loop.py changes.
 (Semantic recall via `mem0.search()` is NOT wired.)
 
 ### Fork-only commits to carry forward
 
-After merging the topic branches, cherry-pick the fork's docs/skills commit(s)
-(CLAUDE.md, DEPLOY.md-adjacent docs, `nanobot/skills/analytics`, `nanobot/skills/linkedin`,
-`rag_memory_design.md`, this skill). The old `max_iterations` cap patch to
+Nothing to do with the merge-into-main flow: the fork's docs/skills (CLAUDE.md,
+`nanobot/skills/analytics`, `nanobot/skills/linkedin`, `rag_memory_design.md`, this skill)
+are already on main and carry over automatically. The old `max_iterations` cap patch to
 `tools/self.py` is obsolete since v0.5 (tool is read-only; default is 200).
 
 ### Deploying to all instances on this machine
@@ -173,22 +184,18 @@ Matrix optional deps, `tests/test_update*.py` (system python lacks ensurepip).
 
 ---
 
-## Step 3 — Rebuild main
+## Step 3 — Smoke test
 
 ```bash
-git checkout -b main-$(git describe --tags upstream/main | head -1) upstream/main
-
-git merge feat/exa-search   # should be clean — web_exa.py is a new file
-git merge feat/mem0         # fix any remaining conflicts
-
-# Quick smoke test
-python3 -c "from nanobot.agent.tools.web_exa import XWebSearchTool; print('Exa OK:', XWebSearchTool.name)"
-python3 -c "from nanobot.agent.memory import MemoryStore; import inspect; print('Mem0 OK:', 'consolidate_via_mem0' in dir(MemoryStore))"
-
-# Point main to the new integration branch
-git branch -f main HEAD
-git checkout main
+.venv/bin/python -c "from nanobot.agent.tools.web_exa import XWebSearchTool; print('Exa OK:', XWebSearchTool.name)"
+.venv/bin/python -c "from nanobot.agent.memory import MemoryStore; print('Mem0 OK:', 'consolidate_via_mem0' in dir(MemoryStore))"
 ```
+
+Then run only the targeted tests (isolated HOME, see below):
+`tests/agent/test_memory_store.py tests/agent/test_context_builder.py tests/agent/test_consolidator.py
+tests/agent/test_loop_consolidation_tokens.py tests/agent/test_new_command_archival.py
+tests/tools/test_tool_loader.py tests/tools/test_web_search_tool.py tests/config`.
+The full upstream suite (570+ files) is overkill for fork changes.
 
 ---
 

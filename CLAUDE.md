@@ -94,19 +94,16 @@ them if a merge drops them.
 
 ### Merge strategy
 
-Each custom feature lives on its own topic branch (`feat/exa-search`, `feat/mem0`),
-kept as local branches (not pushed to origin). To merge upstream:
+`main` only moves forward: upstream is **merged into** `main`, never rebuilt from
+scratch, so pushes to origin are always fast-forward (no `--force`). To merge upstream:
 
 1. `git fetch upstream`
-2. `git rebase upstream/main feat/exa-search` — fix conflicts (`web_exa.py` only;
-   it's a standalone file, so conflicts only happen if upstream renames/refactors
-   `nanobot/agent/tools/web.py`)
-3. `git rebase upstream/main feat/mem0` — fix conflicts (scope: `memory.py`,
-   `schema.py`, `context.py`, `loop.py`)
-4. Rebuild `main` from those rebased branches: branch off `upstream/main`, then
-   `git merge feat/exa-search && git merge feat/mem0`
-5. Run the smoke tests in the "Verification" section below before treating the
-   merge as done.
+2. `git checkout main && git merge upstream/main` — conflicts are limited to the fork's
+   files (`memory.py`, `schema.py`, `context.py`, `prompt_assembly.py`, rarely `web_exa.py`)
+3. Run the smoke tests in the "Verification" section below
+4. `git push origin main` (plain push)
+
+The local topic branches `feat/exa-search` / `feat/mem0` are optional references only.
 
 Use the `/upstream-merge` skill (`.claude/skills/upstream-merge/SKILL.md`) to
 drive this process — it has the full step-by-step recipe and a conflict
