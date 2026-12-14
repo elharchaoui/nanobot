@@ -123,7 +123,7 @@ Upstream `web.py` supports `provider: "exa"` natively. The key lives in
   per-workspace registry `for_workspace()`. Disables mem0 PostHog telemetry.
 - `nanobot/agent/tools/mem0_recall.py` — auto-discovered tool plugin:
   - `runtime_context_provider()` → every user turn, searches mem0 with the message and
-    appends the top facts (score ≥ 0.3, max 5, 4 s timeout) as a runtime-context block
+    appends the top facts (score ≥ 0.45, max 5, 4 s timeout; client warmed up at gateway start) as a runtime-context block
     on the user message (system prompt untouched → prompt cache unaffected).
   - `memory_search` tool for explicit lookups. Registered only when mem0 is enabled.
 - `tests/fork/test_mem0_fork.py` — fails if any hook below is lost or deps are missing.

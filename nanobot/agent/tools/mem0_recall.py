@@ -30,7 +30,7 @@ from nanobot.agent.tools.schema import IntegerSchema, StringSchema, tool_paramet
 from nanobot.runtime_context import RuntimeContextBlock, wrap_runtime_context_lines
 
 AUTO_RECALL_LIMIT = 5
-AUTO_RECALL_MIN_SCORE = 0.3
+AUTO_RECALL_MIN_SCORE = 0.45  # measured: unrelated queries top out ~0.37, related ones score 0.47-0.60
 AUTO_RECALL_TIMEOUT_S = 4.0
 MIN_QUERY_CHARS = 3
 MAX_FACT_CHARS = 300
@@ -73,6 +73,7 @@ class Mem0RecallTool(Tool):
     def create(cls, ctx: ToolContext) -> Tool:
         mem0 = mem0_memory.for_workspace(Path(ctx.workspace))
         assert mem0 is not None
+        mem0.warm_up()  # load the vector store at gateway start, not on the first message
         return cls(mem0)
 
     def __init__(self, mem0: mem0_memory.Mem0Memory) -> None:

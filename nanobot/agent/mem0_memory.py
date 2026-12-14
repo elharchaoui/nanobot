@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -56,6 +57,7 @@ class Mem0Memory:
         self.memory_dir = memory_dir
         self._client: Any = None
         self._failed = False
+        self._init_lock = threading.Lock()
         self._tasks: set[asyncio.Task[bool]] = set()
         if self.enabled:
             _ACTIVE[_key(memory_dir.parent)] = self
@@ -70,10 +72,21 @@ class Mem0Memory:
 
     # -- client ---------------------------------------------------------------
 
+    def warm_up(self) -> None:
+        """Initialize the client in a background thread so the first turn's recall is fast."""
+        if self.enabled and self._client is None and not self._failed:
+            threading.Thread(target=self.client, name="mem0-warmup", daemon=True).start()
+
     def client(self) -> Any:
         """Return the mem0 client, initializing it on first use (None if unavailable)."""
         if self._client is not None or self._failed or not self.enabled:
             return self._client
+        with self._init_lock:
+            if self._client is None and not self._failed:
+                self._init_client()
+        return self._client
+
+    def _init_client(self) -> None:
         try:
             from mem0 import Memory  # type: ignore[import]
 
@@ -90,7 +103,6 @@ class Mem0Memory:
         except Exception:
             self._failed = True
             logger.exception("Mem0 initialization failed; memory extraction and recall are OFF")
-        return self._client
 
     def build_config(self) -> dict[str, Any]:
         c = self.config
