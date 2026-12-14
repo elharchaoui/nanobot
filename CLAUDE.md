@@ -88,7 +88,7 @@ See [`CONTRIBUTING.md`](./CONTRIBUTING.md) for the full two-branch model (`main`
 # Fork Notes — Custom Modifications (Preserve After Upstream Merges)
 
 This is a fork of upstream nanobot (`elharchaoui/nanobot`, tracking `HKUDS/nanobot`).
-Currently synced to upstream `v0.4.1` + 30 commits (`5c72ced2f`, 2026-11-09). Two local features must survive every
+Currently synced to upstream `v0.5.1` (`2e1abce9f`, 2026-12-14). Two local features must survive every
 upstream merge; the sections below describe what they are and how to re-apply
 them if a merge drops them.
 
@@ -142,7 +142,7 @@ Startup logs one "Tool name collision" warning — expected and harmless.
 ---
 
 ### 2. Mem0 Semantic Memory (`nanobot/agent/memory.py`, `nanobot/config/schema.py`,
-`nanobot/agent/context.py`, `nanobot/agent/loop.py`)
+`nanobot/agent/context.py`, `nanobot/prompt_assembly.py`)
 
 Upstream has no mem0 integration (removed in an earlier upstream refactor). Must
 be re-applied after each merge that touches these files.
@@ -170,10 +170,13 @@ be re-applied after each merge that touches these files.
 - `memory: MemoryConfig` field on `AgentDefaults`
 
 **Wiring:**
-- `nanobot/agent/context.py`: `ContextBuilder.__init__` takes `mem0_config=None` and
+- `nanobot/agent/context.py`: `ContextBuilder.__init__` takes keyword `mem0_config=None` and
   passes it through to `MemoryStore(workspace, mem0_config=mem0_config)`
-- `nanobot/agent/loop.py`: `AgentLoop.__init__` takes `mem0_config=None` and passes it
-  to `ContextBuilder(...)`; `AgentLoop.from_config()` passes `mem0_config=defaults.memory.mem0`
+- `nanobot/prompt_assembly.py`: `build_context_builder(config)` passes
+  `mem0_config=defaults.memory.mem0`. Since v0.5 the host (SDK / gateway / CLI) builds the
+  `ContextBuilder` via this helper and hands it to `AgentLoop`, so `loop.py` needs no fork
+  changes. `AgentLoop`'s `Consolidator` uses `self.context.memory`, which is how the
+  archiver reaches the mem0-enabled store.
 
 Note: `search_limit` on `Mem0Config` and query-based semantic recall
 (`mem0.search()` wired into `get_memory_context()`) are **not implemented** —
@@ -209,7 +212,8 @@ from nanobot.agent.memory import MemoryStore
 from nanobot.agent.loop import AgentLoop
 import inspect
 print('Mem0 methods OK:', all(h in dir(MemoryStore) for h in ('_get_mem0','_build_mem0_config','consolidate_via_mem0','schedule_mem0_consolidation')))
-print('AgentLoop wiring OK:', 'mem0_config' in inspect.signature(AgentLoop.__init__).parameters)
+from nanobot.agent.context import ContextBuilder
+print('ContextBuilder wiring OK:', 'mem0_config' in inspect.signature(ContextBuilder.__init__).parameters)
 "
 ```
 

@@ -135,11 +135,28 @@ Practical approach for heavy upstream churn: `git checkout --ours` the conflicte
 (during a rebase "ours" = upstream) and re-apply the additions by hand, using
 `git show feat/mem0@{1}:<file>` as the reference.
 
-### Mem0 conflict checklist (context.py / loop.py)
+### Mem0 conflict checklist (context.py / prompt_assembly.py)
 
-Re-add: `ContextBuilder(..., mem0_config=None)` → `MemoryStore(workspace, mem0_config=...)`;
-`AgentLoop.__init__(..., mem0_config=None)` → `ContextBuilder`; `from_config()` passes
-`mem0_config=defaults.memory.mem0`. (Semantic recall via `mem0.search()` is NOT wired.)
+Re-add: `ContextBuilder(..., *, mem0_config=None)` → `MemoryStore(workspace, mem0_config=...)`;
+`prompt_assembly.build_context_builder()` passes `mem0_config=defaults.memory.mem0`.
+Since v0.5 `AgentLoop` receives a ready-made `ContextBuilder`, so on conflict in `loop.py`
+take upstream's version (`git checkout --ours`) — the fork has no loop.py changes.
+(Semantic recall via `mem0.search()` is NOT wired.)
+
+### Fork-only commits to carry forward
+
+After merging the topic branches, cherry-pick the fork's docs/skills commit(s)
+(CLAUDE.md, DEPLOY.md-adjacent docs, `nanobot/skills/analytics`, `nanobot/skills/linkedin`,
+`rag_memory_design.md`, this skill). The old `max_iterations` cap patch to
+`tools/self.py` is obsolete since v0.5 (tool is read-only; default is 200).
+
+### Deploying to all instances on this machine
+
+Both gateways run the same uv tool install (`/root/.local/bin/nanobot`):
+`nanobot.service` (~/.nanobot) and `nanobot-brainum.service` (~/.nanobot-brainum, port 18791).
+After merging: `uv tool install --reinstall /root/projects/nanobot`, re-add `mem0ai`
+(`uv pip install --python /root/.local/share/uv/tools/nanobot-ai/bin/python mem0ai` —
+reinstall drops it), then `systemctl restart nanobot nanobot-brainum` and check both logs.
 
 ### Environment after merge
 
